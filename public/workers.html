@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskHub Workers</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#EAF0E8;--card:#fff;--ink:#10241B;--leaf:#1B6B49;--gold:#F4B221;--mute:#5B6E64;--line:#C9D6CC;--bad:#B3261E}
+@media(prefers-color-scheme:dark){:root{--paper:#0E1B15;--card:#16281F;--ink:#E8F0EA;--leaf:#4CC38A;--mute:#93A89B;--line:#2B4237;--bad:#FF8A80}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}header{display:flex;justify-content:space-between;align-items:center;padding:8px 0 18px;gap:12px}
+h1{font-size:1.4rem;margin:0;font-weight:800}h2{font-size:1.15rem;margin:28px 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+input,button{font:inherit;color:inherit}input{width:100%;padding:10px;margin:4px 0 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+button{background:var(--leaf);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer}
+button.ghost{background:none;color:var(--ink);border:1px solid var(--line)}button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.big{font-size:2.6rem;font-weight:800;line-height:1}.mute{color:var(--mute);font-size:.9rem}.eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;font-weight:800;color:var(--leaf)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.stats .card{margin:0}.ticket{display:grid;grid-template-columns:1fr auto;gap:12px;border-left:6px solid var(--gold);padding-left:14px}
+.ticket.approved{border-left-color:var(--leaf);opacity:.75}.ticket.rejected{border-left-color:var(--bad)}.pay{font-weight:800;font-size:1.3rem;text-align:right}
+.tag{font-size:.8rem;padding:2px 8px;border-radius:99px;background:var(--paper);border:1px solid var(--line)}
+.err{color:var(--bad);min-height:1.4em}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}a{color:var(--leaf)}.success{color:var(--leaf)}.portal{white-space:nowrap}
+@media(max-width:520px){.stats{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>TaskHub Workers</h1><div id="who" class="row"><a class="portal" href="/">Customer site</a></div></header>
+<div id="app"></div>
+</main>
+<script src="/runtime-config.js"></script><script>
+const $=s=>document.querySelector(s), app=$('#app');
+let token=localStorage.getItem('th_token'), me=null, countdownTimer=null;
+const API_BASE=(window.TASKHUB_API_URL||'').replace(/\/+$/,'');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path,body){
+ const r=await fetch(API_BASE+'/api'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined});
+ let d;
+ try{d=await r.json()}catch{
+  throw new Error(location.protocol==='file:'?'Open TaskHub using http://localhost:3000/workers, not by opening workers.html directly.':'The server returned an invalid response. Please refresh and try again.');
+ }
+ if(!r.ok)throw new Error(d.error||'Something went wrong');return d
+}
+function showError(message){const e=$('#err');if(e)e.textContent=message}
+function authView(mode='login'){
+ app.innerHTML=`<div class="card"><div class="eyebrow">TaskHub worker portal</div><h2 style="margin-top:4px">${mode==='login'?'Welcome back':'Create your worker account'}</h2>
+ <p class="mute">${mode==='login'?'Sign in to find tasks, submit proof, and track your earnings.':'Register to view available tasks and earn for approved work.'}</p>
+ ${mode==='register'?'<label>Your name<input id="name" autocomplete="name" required></label>':''}
+ <label>Phone number<input id="phone" type="tel" inputmode="tel" autocomplete="tel" autocapitalize="off" placeholder="0712345678 or +254712345678" required></label>
+ <label>Password<input id="pw" type="password" autocomplete="${mode==='login'?'current-password':'new-password'}" minlength="6" required></label>
+ <div id="err" class="err" role="alert"></div><div class="row"><button id="go">${mode==='login'?'Log in':'Create worker account'}</button><button class="ghost" id="sw">${mode==='login'?'New worker? Register':'Have an account? Log in'}</button></div>
+ <p class="mute">Looking to promote a page or video? <a href="/">Go to the customer site</a>.</p></div>`;
+ $('#sw').onclick=()=>authView(mode==='login'?'register':'login');
+ $('#go').onclick=async()=>{
+  const phone=$('#phone').value.trim(),password=$('#pw').value;
+  if(!phone){showError('Enter the phone number you used to register.');return}
+  if(!password){showError('Enter your password.');return}
+  if(mode==='register'&&!$('#name').value.trim()){showError('Enter your name.');return}
+  const button=$('#go');button.disabled=true;
+  try{
+   if(mode==='register')await api('/register',{name:$('#name').value.trim(),phone,password,role:'worker'});
+   const d=await api('/login',{phone,password});token=d.token;localStorage.setItem('th_token',token);await boot()
+  }catch(e){showError(e.message)}
+  finally{const current=$('#go');if(current)current.disabled=false}
+ };
+ $('#pw').onkeydown=e=>{if(e.key==='Enter')$('#go').click()};
+}
+function head(){
+ $('#who').innerHTML=`<span class="mute">${esc(me.user.name)} · ${esc(me.user.phone)}</span><a class="portal" href="/">Customer site</a><button class="ghost" id="out">Log out</button>`;
+ $('#out').onclick=()=>{localStorage.removeItem('th_token');token=null;me=null;$('#who').innerHTML='<a class="portal" href="/">Customer site</a>';authView()}
+}
+function untilReset(){
+ const n=new Date(Date.now()+3*3600e3),end=Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+1),s=Math.floor((end-n)/1000);
+ return `${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s%3600/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`
+}
+async function workerView(notice=''){
+ const [d,withdrawals]=await Promise.all([api('/tasks/today'),api('/withdrawals/mine')]),done=d.tasks.filter(t=>t.status==='approved').length;
+ app.innerHTML=`<div class="stats"><div class="card"><div class="mute">Balance</div><div class="big">${d.balance}</div><div class="mute">KES</div></div>
+ <div class="card"><div class="mute">Earned today</div><div class="big">${d.earned}</div><div class="mute">KES</div></div>
+ <div class="card"><div class="mute">New tasks in</div><div class="big" id="cd" style="font-size:1.6rem;padding-top:10px">${untilReset()}</div><div class="mute">${done}/${d.tasks.length} approved</div></div></div>
+ <div class="card"><div class="eyebrow">Worker dashboard</div><h2 style="margin:4px 0 8px">Today's opportunities</h2><p class="mute">Open a task, complete the requested action, then submit proof for review. Earnings are added after approval.</p></div>
+ <h2>Today's tasks</h2>${d.tasks.length?'':'<div class="card mute">No tasks right now. New campaigns appear as customers add them. Check back soon.</div>'}
+ ${d.tasks.map(t=>`<div class="card ticket ${esc(t.status)}"><div><b>${esc(t.title)}</b><div class="mute">${esc(t.platform)} · ${esc(t.action)} · <a href="${esc(t.url)}" target="_blank" rel="noopener">open link</a></div>
+ ${t.status==='assigned'||t.status==='rejected'?`<label>Screenshot (JPG, PNG, WEBP or GIF)<input id="f${t.id}" type="file" accept="image/*" capture="environment"></label><label>Optional username or screenshot link<input id="p${t.id}" placeholder="Your username or https://..." value="${esc(t.proof)}"></label><button data-id="${t.id}">Submit proof</button>`:`<span class="tag">${t.status==='submitted'?'Waiting for review':'Approved and paid'}</span>`}
+ ${t.status==='rejected'?'<span class="tag" style="color:var(--bad)">Rejected, fix and resubmit</span>':''}</div><div class="pay">KES ${t.pay}</div></div>`).join('')}
+ <div id="err" class="${notice?'success':'err'}" role="status">${esc(notice)}</div>
+ <h2>Withdraw to M-Pesa</h2><div class="card"><p class="mute">Request a withdrawal of at least KES 50. The amount is deducted from your balance and the payout is processed manually to your registered phone.</p><div class="row"><input id="amt" type="number" min="50" step="1" placeholder="Minimum 50" aria-label="Withdrawal amount in KES" style="max-width:200px;margin:0"><button id="wd">Request withdrawal</button></div></div>
+ <h2>Withdrawal history</h2>${withdrawals.length?withdrawals.map(w=>`<div class="card row" style="justify-content:space-between"><div><b>KES ${w.amount}</b><div class="mute">${esc(w.created)}</div></div><span class="tag">${esc(w.status==='pending'?'Processing':w.status)}</span></div>`).join(''):'<div class="card mute">No withdrawal requests yet.</div>'}`;
+ if(countdownTimer)clearInterval(countdownTimer);
+ countdownTimer=setInterval(()=>{const c=$('#cd');if(c)c.textContent=untilReset()},1000);
+ app.querySelectorAll('button[data-id]').forEach(b=>b.onclick=async()=>{try{
+  b.disabled=true;
+  const file=$('#f'+b.dataset.id).files[0];
+  let screenshot='';
+  if(file){
+   if(file.size>8*1024*1024)throw new Error('Screenshot must be smaller than 8 MB');
+   screenshot=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Could not read the screenshot'));reader.readAsDataURL(file)});
+  }
+  await api(`/tasks/${b.dataset.id}/submit`,{proof:$('#p'+b.dataset.id).value.trim(),screenshot});
+  await workerView('Proof submitted. It will appear as waiting for review.');
+ }catch(e){showError(e.message);b.disabled=false}});
+ $('#wd').onclick=async()=>{const button=$('#wd');try{button.disabled=true;await api('/withdraw',{amount:$('#amt').value});await workerView('Withdrawal requested. You can track its status in your history.')}catch(e){showError(e.message);button.disabled=false}}
+}
+async function boot(){
+ if(!token)return authView();
+ try{
+  me=await api('/me');
+  if(me.user.role!=='worker'){window.location.replace('/');return}
+  head();await workerView()
+ }catch(e){
+  localStorage.removeItem('th_token');token=null;
+  if(countdownTimer)clearInterval(countdownTimer);
+  authView();showError(e.message)
+ }
+}
+boot();
+</script>
+</body>
+</html>
